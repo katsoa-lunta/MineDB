@@ -1,0 +1,32 @@
+# 本机仓库文件
+warehouse.duckdb
+warehouse.sqlite
+*.duckdb
+*.sqlite
+*.parquet
+
+# 日志与密钥
+logs/
+.env
+*.key
+*.pem
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+.ruff_cache/
+
+# 编辑器 / 系统
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# 测试运行时产物
+minedb_tests_*/
+minedb_bench_*/

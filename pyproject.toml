@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "minedb"
+version = "0.1.0"
+description = "MineDB：个人数据仓库 + Text2SQL（单机自用本地工具）"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = []
+
+[project.optional-dependencies]
+duckdb = ["duckdb>=1.0"]
+dev = ["ruff>=0.6"]
+
+[project.scripts]
+minedb = "minedb.cli:main"
+
+[tool.setuptools]
+packages = ["minedb", "connectors", "schema.migrations", "tools"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+src = ["."]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "UP"]
+ignore = []
