@@ -11,7 +11,7 @@ import sys
 from connectors import get_connector, list_connectors
 
 from .charting import chart_to_json, render_html
-from .llm import CannotTranslateError
+from .llm import CannotTranslateError, LLMError, select_client
 from .migrate import current_version, ensure_latest, migrate_down, migrate_up
 from .redact import redact
 from .sqlguard import ConfirmationRequired, SqlGuard, SqlGuardError
@@ -34,6 +34,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_ask.add_argument("--json", action="store_true", help="输出图表 JSON")
     p_ask.add_argument("--html", default=None, help="输出 HTML 图表到指定文件")
     p_ask.add_argument("--yes", action="store_true", help="扫描行数超阈值时直接确认")
+    p_ask.add_argument(
+        "--engine",
+        choices=["rules", "llm"],
+        default="rules",
+        help="Text2SQL 引擎：rules 为离线规则（默认），llm 为 OpenAI 兼容接口",
+    )
 
     p_sql = sub.add_parser("sql", help="SQL 编辑器（过安全闸）")
     p_sql.add_argument("--sql", default=None, help="一次性执行的 SQL；缺省进入交互模式")
@@ -87,14 +93,28 @@ def cmd_import(args) -> int:
 def cmd_ask(args) -> int:
     storage = _open_storage(args)
     try:
-        answer = ask(args.question, storage, confirmed=args.yes)
+        selection = select_client(args.engine)
+        if selection.warning:
+            print(redact(selection.warning), file=sys.stderr)
+        answer = ask(args.question, storage, llm=selection.client, confirmed=args.yes)
     except CannotTranslateError as exc:
-        print(redact(str(exc)))
+        print(redact(str(exc)), file=sys.stderr)
         return 2
     except ConfirmationRequired as exc:
-        print(redact(str(exc)))
-        print("如需执行请加 --yes 确认。")
+        print(redact(str(exc)), file=sys.stderr)
+        print("如需执行请加 --yes 确认。", file=sys.stderr)
         return 3
+    except SqlGuardError as exc:
+        print(f"安全闸拦截，SQL 未执行：{redact(str(exc))}", file=sys.stderr)
+        return 4
+    except LLMError as exc:
+        print(f"LLM 调用失败：{redact(str(exc))}", file=sys.stderr)
+        return 5
+    except Exception as exc:
+        print(f"执行失败：{redact(str(exc))}", file=sys.stderr)
+        return 6
+    finally:
+        storage.close()
     print(f"SQL：{answer.sql}")
     _print_table(answer.result.columns, answer.result.rows)
     if args.json:
@@ -103,7 +123,6 @@ def cmd_ask(args) -> int:
         with open(args.html, "w", encoding="utf-8") as f:
             f.write(render_html(answer.chart, title=args.question))
         print(f"HTML 图表已写入：{args.html}")
-    storage.close()
     return 0
 
 

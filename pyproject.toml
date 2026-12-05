@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "minedb"
-version = "0.1.0"
+version = "0.2.0"
 description = "MineDB：个人数据仓库 + Text2SQL（单机自用本地工具）"
 readme = "README.md"
 requires-python = ">=3.10"

@@ -2,6 +2,19 @@
 
 本项目遵循语义化版本。打 tag `vX.Y.Z` 时版本号必须与 `pyproject.toml` 一致。
 
+## [0.2.0] - 2026-12-05
+
+### 新增
+- 真实 OpenAI 兼容 Text2SQL 客户端：标准库调用 `/chat/completions`，支持超时、HTTP/网络错误与响应格式校验。
+- `ask --engine rules|llm` 引擎选择；默认仍为离线规则，显式选择 LLM 但未配置 Key 时打印提示并回退。
+- LLM 配置支持环境变量与 `.env`，兼容 `OPENAI_API_KEY / OPENAI_BASE_URL / OPENAI_MODEL`；Key 不写库、不写日志。
+- schema-only 提示词与回环 mock HTTP 测试：验证请求不含数据行、错误处理、缺 Key 回退及 LLM 坏 SQL 的安全闸拦截。
+- 显式真实 API 集成测试：仅在 `MINEDB_TESTS_ALLOW_REAL_LLM=1` 且检测到 Key 时运行，否则跳过。
+
+### 安全
+- 真实 LLM 只接收 events 表结构、SQL 方言和用户问题，不接收 Storage，不发送数据行或查询结果。
+- LLM 生成的 SQL 继续统一经过 sqlguard；拒绝时 CLI 清楚提示且不执行。
+
 ## [0.1.0] - 2024 首个版本
 
 ### 新增

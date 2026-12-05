@@ -27,9 +27,12 @@ python tools/make_fixture_data.py
 python -m minedb import wechat-bill-csv tests/fixtures/wechat_bill_synthetic.csv
 python -m minedb import chat-export-json tests/fixtures/chat_export_synthetic.json
 
-# 自然语言提问（离线规则 Text2SQL，SQL 过安全闸后执行）
+# 自然语言提问（默认离线规则 Text2SQL，SQL 过安全闸后执行）
 python -m minedb ask "每月支出汇总"
 python -m minedb ask "TOP 10 交易对方" --html report.html
+
+# 显式使用真实 LLM（需先按下文配置；SQL 同样必须过安全闸）
+python -m minedb ask "每月支出汇总" --engine llm
 
 # SQL 编辑器（只读，过安全闸）
 python -m minedb sql
@@ -54,14 +57,33 @@ LLM 生成的 SQL **永远不许直接执行**，必须过 `minedb/sqlguard.py`�
 
 ## 配置真实 LLM（可选）
 
-```bash
-set MINEDB_LLM_API_KEY=sk-xxx
-set MINEDB_LLM_BASE_URL=https://api.openai.com/v1
-set MINEDB_LLM_MODEL=gpt-4o-mini
-set MINEDB_LLM_ENABLED=1
+默认引擎是 `rules`，即使配置了 Key 也不会自动联网。只有提问时显式加
+`--engine llm` 才会调用 OpenAI 兼容的 `/chat/completions` 接口。
+
+在当前目录 `.env` 中配置（该文件已被 `.gitignore` 排除）：
+
+```dotenv
+MINEDB_LLM_API_KEY=sk-xxx
+MINEDB_LLM_BASE_URL=https://api.openai.com/v1
+MINEDB_LLM_MODEL=gpt-4o-mini
+MINEDB_LLM_TIMEOUT=30
 ```
 
-不配 Key 时所有功能照常可用（离线规则路径）。
+也可以使用同名环境变量；环境变量优先于 `.env`。兼容 `OPENAI_API_KEY`、
+`OPENAI_BASE_URL`、`OPENAI_MODEL`，同项的 `MINEDB_LLM_*` 优先。自定义网关把
+`MINEDB_LLM_BASE_URL` 配到 `/v1` 一层即可。`MINEDB_ENV_FILE` 可指定其它配置文件路径。
+
+未配置 Key 却选择 `--engine llm` 时，会明确打印“未配置 LLM，已回退规则引擎”，
+再按离线规则处理；网络、HTTP 或响应格式错误会清楚报错，不会静默改用其它引擎。
+
+### 会发送什么，不会发送什么
+
+- **会发送**：`events` 表的列名、类型和 `kind` 枚举等 schema 说明、SQL 方言、
+  你输入的问题，以及请求必需的模型名；API Key 仅作为到所配置接口的认证请求头。
+- **绝不发送**：事件/账单/聊天等数据行、SQL 查询结果、导入文件内容、仓库文件或路径。
+  客户端根本不接收 `Storage` 对象，构造提示词的函数也没有读取数据库的入口。
+- API Key 只驻留内存，不写 DuckDB/sqlite、不写日志；调用错误信息会先脱敏。
+- LLM 返回的任何 SQL 都仍要经过 `sqlguard`，被拒绝时不会执行，也没有绕过通道。
 
 ## 测试
 
@@ -81,7 +103,8 @@ python tools/benchmark.py                   # 100 万行全量基准
   属一次性成本，之后查询不受影响。
 
 测试护栏（`tests/_bootstrap.py`）：数据目录指向进程独占临时目录；
-默认无条件禁止真实 LLM 与网络调用，只有显式设 `MINEDB_TESTS_ALLOW_REAL_LLM=1` 才放行。
+默认禁止真实 LLM 与外部网络调用，仅允许回环 mock；真实 API 集成测试还必须显式设
+`MINEDB_TESTS_ALLOW_REAL_LLM=1` 且检测到 Key 才会运行，否则跳过。
 
 ## 隐私红线
 
