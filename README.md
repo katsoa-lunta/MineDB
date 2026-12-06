@@ -1,66 +1,116 @@
-# MineDB · 个人数据仓库 + Text2SQL
+# MineDB
 
-MineDB 是**单机自用**的本地工具：把聊天、账单、健康、听歌等多源导出数据统一抽象成事件流，
-存进本机 DuckDB（装不上时回退 sqlite3），用自然语言提问、生成 SQL 出图表。
+**English** | [简体中文](README.zh-CN.md)
 
-**数据不出本机。** 默认的 Text2SQL 是离线规则实现（不联网、零依赖）；只有你显式配置的
-LLM 接口会看到**表结构和你写的问题**——不是数据本身。
+![Python 3.10+](https://img.shields.io/badge/Python-%3E%3D3.10-3776AB?logo=python&logoColor=white)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellowgreen.svg)](LICENSE)
+![local-first](https://img.shields.io/badge/local--first-offline%20by%20default-0A7E8C)
 
-## 安装
+> **Your personal data warehouse. DuckDB + Text2SQL with a hard SQL safety gate — data never leaves your machine.**
 
-```bash
-python -m venv .venv
-.venv\Scripts\activate          # Windows
-pip install -e ".[dev,duckdb]"  # duckdb 可选：装不上自动回退 sqlite3
+## Part of the Local Privacy Toolbox
+
+| Project | What it does |
+| --- | --- |
+| [ChatScope](https://github.com/katsoa-lunta/ChatScope) | Semantic search for chat exports |
+| [VoiceTrail](https://github.com/katsoa-lunta/VoiceTrail) | Local voice-message transcription & analysis |
+| **[MineDB](https://github.com/katsoa-lunta/MineDB)** | **Personal data warehouse + Text2SQL with a hard SQL safety gate** |
+| [GroupGraph](https://github.com/katsoa-lunta/GroupGraph) | Group-chat social graph analysis |
+| [PhotoNest](https://github.com/katsoa-lunta/PhotoNest) | Local smart photo album |
+| [MiniMe](https://github.com/katsoa-lunta/MiniMe) | Fine-tune a digital twin of your texting style |
+
+MineDB turns exports such as bills and chats into one local event stream, stores them in embedded DuckDB (with a standard-library SQLite fallback), and lets you ask questions in natural language. It is a single-user, local-first tool: no Docker, no server process, and no account required.
+
+![MineDB runs real offline Text2SQL queries on synthetic fixtures and rejects injected SQL before execution](docs/demo.png)
+
+*Real output from the offline rule engine on synthetic fixtures, plus a real `sqlguard` rejection. [Regenerate the demo](tools/make_demo_image.py) with `python tools/make_demo_image.py` (requires Pillow).*
+
+## Why MineDB?
+
+- **A hard SQL safety gate, not a prompt suggestion.** Every generated query—whether written by a person, produced by offline rules, or returned by an LLM—must pass [`sqlguard`](minedb/sqlguard.py) before execution. There is no LLM bypass path.
+- **Offline by default.** The built-in rule engine performs Text2SQL locally with zero runtime dependencies and no network calls. Configuring an API key never enables network access by itself.
+- **Local, embedded analytics.** DuckDB is the default analytical store; SQLite is an automatic fallback when DuckDB is unavailable.
+- **One event model for many sources.** The [unified event schema](schema/events.md) normalizes `event_time`, `source`, `actor`, `kind`, `amount`, and `payload_json`, keeping source-specific fields in JSON.
+- **Idempotent connectors.** Content hashes and per-event identities make re-importing the same file safe: importing twice has the same result as importing once.
+- **Useful local interfaces.** Ask questions, inspect read-only SQL, generate HTML charts, or use the minimal Web UI bound to `127.0.0.1` only.
+
+## The SQL safety gate
+
+The pipeline is always:
+
+```text
+question → rules or explicitly selected LLM → SQL → sqlguard → read-only execution
+                                                       ↓
+                                             rejected SQL never runs
 ```
 
-- 最低支持 Python 3.10。
-- 不需要 Docker、不需要服务进程，嵌入式存储开箱即用。
+`sqlguard` enforces the following invariants:
 
-## 快速开始
+- Only one `SELECT` statement (including a `WITH` CTE) is accepted. Multi-statement input, writes, DDL, `ATTACH`, `COPY`, `UNION`, and other dangerous constructs are rejected.
+- A top-level `LIMIT` is always present. Missing limits are appended, oversized limits are capped to 1,000 by default, and bypasses such as `LIMIT -1`, `LIMIT ALL`, or expressions are rejected.
+- File-reading functions and system catalogs other than `information_schema` are blocked.
+- `EXPLAIN` estimates scan size before execution; scans above the threshold require explicit confirmation.
+- Queries run under read-only constraints: SQLite uses `query_only`; DuckDB uses an explicit transaction with rollback as a second line of defense.
+- The dedicated [adversarial suite](tests/test_sqlguard_adversarial.py) covers 25+ injection, privilege-escalation, metadata-access, and limit-bypass scenarios.
+
+The project treats an incorrect answer as a product bug, but an LLM query that modifies data as a security incident.
+
+## Quick start
+
+Requires **Python 3.10 or newer**.
 
 ```bash
-# 生成合成测试数据（全部为编造数据）
+git clone https://github.com/katsoa-lunta/MineDB.git
+cd MineDB
+python -m venv .venv
+
+# Windows
+.venv\Scripts\activate
+# macOS / Linux: source .venv/bin/activate
+
+python -m pip install -e ".[duckdb]"
+# DuckDB is optional: use `python -m pip install -e .` for SQLite fallback.
+```
+
+Run against the included **synthetic** bill and chat fixtures:
+
+```bash
+# Optional: regenerate entirely synthetic fixture data
 python tools/make_fixture_data.py
 
-# 导入数据源（幂等：同一文件导入两次 = 导入一次）
+# Import sources (safe to repeat: imports are idempotent)
 python -m minedb import wechat-bill-csv tests/fixtures/wechat_bill_synthetic.csv
 python -m minedb import chat-export-json tests/fixtures/chat_export_synthetic.json
 
-# 自然语言提问（默认离线规则 Text2SQL，SQL 过安全闸后执行）
+# Ask with the default offline rule engine; generated SQL passes through sqlguard
 python -m minedb ask "每月支出汇总"
 python -m minedb ask "TOP 10 交易对方" --html report.html
 
-# 显式使用真实 LLM（需先按下文配置；SQL 同样必须过安全闸）
+# Explicitly opt in to an OpenAI-compatible LLM after configuring it below
 python -m minedb ask "每月支出汇总" --engine llm
 
-# SQL 编辑器（只读，过安全闸）
+# Read-only SQL editor, also protected by sqlguard
 python -m minedb sql
 python -m minedb sql --sql "SELECT kind, sum(amount) FROM events GROUP BY kind"
 
-# 本地 Web 界面（仅 127.0.0.1）
+# Local-only Web UI: http://127.0.0.1:8765
 python -m minedb serve --port 8765
 ```
 
-支持的离线问法：每月支出/收入汇总、转账汇总、支出占比、TOP N 交易对方、
-最近 N 天支出、趋势、谁发消息最多、总数统计。
+The built-in offline rules currently recognize Chinese question patterns for monthly expenses/income, transfers, category shares, top counterparties, recent spending, trends, chat activity, and totals. Use `--engine llm` for broader language coverage.
 
-## 安全闸（最重要的不变量）
+## Connectors
 
-LLM 生成的 SQL **永远不许直接执行**，必须过 `minedb/sqlguard.py`：
+| Connector | Input | Normalized events |
+| --- | --- | --- |
+| `wechat-bill-csv` | WeChat bill CSV export | `expense`, `income`, `transfer` |
+| `chat-export-json` | Chat export JSON | `message` |
 
-- 只允许单条 SELECT；写操作、DDL、ATTACH/COPY 一律拒绝；
-- 强制追加 `LIMIT`（默认 1000），`LIMIT -1` / 表达式等绕过手法一律拒绝；
-- 只读事务执行（sqlite 用 `query_only`，DuckDB 用显式事务 + 回滚兜底）；
-- 执行前 EXPLAIN 估算扫描行数，超阈值要求用户确认；
-- 禁止读 `information_schema` 之外的系统表。
+Connectors share the same contract: parse into the unified event schema, skip and report malformed rows without aborting the batch, deduplicate by content, and remember file-level import hashes. See [`connectors/`](connectors/) and the [contribution guide](CONTRIBUTING.md) for adding a source.
 
-## 配置真实 LLM（可选）
+## Optional OpenAI-compatible LLM
 
-默认引擎是 `rules`，即使配置了 Key 也不会自动联网。只有提问时显式加
-`--engine llm` 才会调用 OpenAI 兼容的 `/chat/completions` 接口。
-
-在当前目录 `.env` 中配置（该文件已被 `.gitignore` 排除）：
+The default engine is `rules`; MineDB does not make external LLM calls unless you explicitly pass `--engine llm`. Put settings in a local `.env` file (already ignored by Git) or use environment variables:
 
 ```dotenv
 MINEDB_LLM_API_KEY=sk-xxx
@@ -69,45 +119,48 @@ MINEDB_LLM_MODEL=gpt-4o-mini
 MINEDB_LLM_TIMEOUT=30
 ```
 
-也可以使用同名环境变量；环境变量优先于 `.env`。兼容 `OPENAI_API_KEY`、
-`OPENAI_BASE_URL`、`OPENAI_MODEL`，同项的 `MINEDB_LLM_*` 优先。自定义网关把
-`MINEDB_LLM_BASE_URL` 配到 `/v1` 一层即可。`MINEDB_ENV_FILE` 可指定其它配置文件路径。
+Environment variables take precedence over `.env`. `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `OPENAI_MODEL` are also recognized, with `MINEDB_LLM_*` taking priority for the same setting. Point `MINEDB_LLM_BASE_URL` at the `/v1` layer of a compatible gateway; `MINEDB_ENV_FILE` can select another config file.
 
-未配置 Key 却选择 `--engine llm` 时，会明确打印“未配置 LLM，已回退规则引擎”，
-再按离线规则处理；网络、HTTP 或响应格式错误会清楚报错，不会静默改用其它引擎。
+### Schema-only privacy promise
 
-### 会发送什么，不会发送什么
+- **Sent to your explicitly selected endpoint:** the `events` column names/types and `kind` values, SQL dialect, your question, and the model name required by the request. The API key is used only in the authentication header for that endpoint.
+- **Never sent:** event, bill, or chat rows; query results; imported file contents; repository files or paths. The LLM client does not receive a `Storage` object, and prompt construction has no database access.
+- API keys remain in memory, are not written to DuckDB/SQLite or logs, and are redacted from errors.
+- LLM-produced SQL still goes through `sqlguard`; rejected SQL is never executed.
+- Selecting `--engine llm` without a key prints a visible warning and falls back to offline rules. Network, HTTP, and response-format failures are reported clearly rather than silently changing engines.
 
-- **会发送**：`events` 表的列名、类型和 `kind` 枚举等 schema 说明、SQL 方言、
-  你输入的问题，以及请求必需的模型名；API Key 仅作为到所配置接口的认证请求头。
-- **绝不发送**：事件/账单/聊天等数据行、SQL 查询结果、导入文件内容、仓库文件或路径。
-  客户端根本不接收 `Storage` 对象，构造提示词的函数也没有读取数据库的入口。
-- API Key 只驻留内存，不写 DuckDB/sqlite、不写日志；调用错误信息会先脱敏。
-- LLM 返回的任何 SQL 都仍要经过 `sqlguard`，被拒绝时不会执行，也没有绕过通道。
-
-## 测试
+## Tests and quality checks
 
 ```bash
-python -m unittest discover -s tests -v     # 离线全绿为硬标准
+python -m pip install -e ".[dev,duckdb]"
+python -m unittest discover -s tests -v
 python -m ruff check .
 python -m ruff format --check .
-python tools/benchmark.py --small           # 小规模基准
-python tools/benchmark.py                   # 100 万行全量基准
+
+python tools/benchmark.py --small   # small synthetic benchmark
+python tools/benchmark.py           # full 1,000,000-row benchmark
 ```
 
-## 实测性能（开发机，DuckDB 后端，100 万行合成事件）
+The 63-test offline suite includes end-to-end Text2SQL, connector idempotency, migrations, privacy guardrails, and adversarial SQL cases. Tests isolate data directories and block external network calls by default, allowing only loopback mocks. Real API integration tests run only when explicitly enabled with `MINEDB_TESTS_ALLOW_REAL_LLM=1` and a key is present; otherwise they are skipped.
 
-- 按月汇总 ≈ 0.10s，按 kind 汇总 ≈ 0.02s，TOP 10 交易对方 ≈ 0.06s，
-  近日汇总 ≈ 0.36s，全量计数 ≈ 0.01s——常用聚合全部在 500ms 内。
-- 100 万行首次导入（含内容哈希去重与 CSV 批量装载）约 3~10 分钟，
-  属一次性成本，之后查询不受影响。
+## Benchmark snapshot
 
-测试护栏（`tests/_bootstrap.py`）：数据目录指向进程独占临时目录；
-默认禁止真实 LLM 与外部网络调用，仅允许回环 mock；真实 API 集成测试还必须显式设
-`MINEDB_TESTS_ALLOW_REAL_LLM=1` 且检测到 Key 才会运行，否则跳过。
+Measured on a development machine with DuckDB and **1,000,000 synthetic events**; these are indicative local measurements, not a service-level guarantee.
 
-## 隐私红线
+| Query | Approximate time |
+| --- | ---: |
+| Monthly aggregate | 0.10 s |
+| Aggregate by `kind` | 0.02 s |
+| Top 10 counterparties | 0.06 s |
+| Recent-days aggregate | 0.36 s |
+| Full-table count | 0.01 s |
 
-仓库里只允许**编造的测试数据**（`tests/fixtures/`）。真实个人数据及其衍生物
-（总额、行数、查询结果截图）一律不得入库、不得出现在提交信息里。详见
-[CONTRIBUTING.md](CONTRIBUTING.md) 与 [SECURITY.md](SECURITY.md)。
+Common aggregates complete within 500 ms in this snapshot. The first one-million-row import, including content-hash deduplication and bulk CSV loading, takes roughly 3–10 minutes; this is a one-time cost and does not affect subsequent queries.
+
+## Privacy and security
+
+Only fabricated fixtures belong in this repository. Never commit real personal exports, real names, warehouse files, secrets, or aggregates/screenshots derived from real personal data. See [CONTRIBUTING.md](CONTRIBUTING.md) for the privacy red lines and [SECURITY.md](SECURITY.md) for private vulnerability reporting.
+
+## License
+
+MineDB is released under the [MIT License](LICENSE). Copyright © 2026 katsoa-lunta.
