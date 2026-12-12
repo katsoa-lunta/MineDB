@@ -63,6 +63,9 @@ python -m minedb sql --sql "SELECT kind, sum(amount) FROM events GROUP BY kind"
 
 # 本地 Web 界面（仅 127.0.0.1）
 python -m minedb serve --port 8765
+
+# 升级后应用 schema 迁移
+python -m minedb migrate
 ```
 
 支持的离线问法：每月支出/收入汇总、转账汇总、支出占比、TOP N 交易对方、
@@ -87,7 +90,7 @@ LLM 生成的 SQL **永远不许直接执行**，必须过 [`minedb/sqlguard.py`
 - 只读事务执行（sqlite 用 `query_only`，DuckDB 用显式事务 + 回滚兜底）；
 - 执行前 EXPLAIN 估算扫描行数，超阈值要求用户确认；
 - 禁止读 `information_schema` 之外的系统表；
-- [对抗测试](tests/test_sqlguard_adversarial.py)覆盖 25+ 注入、越权、元数据访问和 LIMIT 绕过场景。
+- [对抗测试](tests/test_sqlguard_adversarial.py)覆盖 24 组注入、越权、元数据访问和 LIMIT 绕过场景（另有执行层写拦截用例）。
 
 无论 SQL 来自离线规则、真实 LLM 还是手工输入，都只有 `sqlguard` 这一条执行通道，没有 LLM 绕过路径。
 

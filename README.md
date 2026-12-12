@@ -51,7 +51,7 @@ question → rules or explicitly selected LLM → SQL → sqlguard → read-only
 - File-reading functions and system catalogs other than `information_schema` are blocked.
 - `EXPLAIN` estimates scan size before execution; scans above the threshold require explicit confirmation.
 - Queries run under read-only constraints: SQLite uses `query_only`; DuckDB uses an explicit transaction with rollback as a second line of defense.
-- The dedicated [adversarial suite](tests/test_sqlguard_adversarial.py) covers 25+ injection, privilege-escalation, metadata-access, and limit-bypass scenarios.
+- The dedicated [adversarial suite](tests/test_sqlguard_adversarial.py) covers 24 injection, privilege-escalation, metadata-access, and limit-bypass scenarios, plus an execution-layer write-blocking test.
 
 The project treats an incorrect answer as a product bug, but an LLM query that modifies data as a security incident.
 
@@ -95,6 +95,9 @@ python -m minedb sql --sql "SELECT kind, sum(amount) FROM events GROUP BY kind"
 
 # Local-only Web UI: http://127.0.0.1:8765
 python -m minedb serve --port 8765
+
+# Apply schema migrations after an upgrade
+python -m minedb migrate
 ```
 
 The built-in offline rules currently recognize Chinese question patterns for monthly expenses/income, transfers, category shares, top counterparties, recent spending, trends, chat activity, and totals. Use `--engine llm` for broader language coverage.
